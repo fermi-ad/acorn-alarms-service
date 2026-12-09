@@ -7,8 +7,8 @@
 /// The final hydrated state is the merger of these two sources.
 use std::{collections::HashMap, error::Error, fmt::Display};
 
+use rust_grpc_lib::{pool::ChannelError, tonic::Status as TonicStatus};
 use rust_pubsub_lib::{PubSubError, Snapshot};
-use tonic::{Status as TonicStatus, transport::Error as TonicError};
 
 use crate::{
     adapters::{acnet_hydration::load_acnet_hydration, epics_hydration::load_epics_hydration},
@@ -25,7 +25,7 @@ pub type HydratedStatuses = HashMap<Key, Status>;
 #[derive(Debug)]
 pub enum HydrationError {
     AcnetSnapshotReadFailed(TonicStatus),
-    AeolusProxyConnectionFailed(TonicError),
+    AeolusProxyConnectionFailed(ChannelError),
     EpicsSnapshotReadFailed(PubSubError),
     KeyInMultipleSources(Key),
 }

@@ -86,6 +86,8 @@ impl AutomatedIngressHandle {
     ///
     /// Overload policy: bounded-and-await after coalescing. Callers should await this send so Redis
     /// ingestion slows down instead of buffering unbounded work in memory.
+    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
+    #[allow(clippy::result_large_err)]
     pub async fn send_automated_update(&self, status: Status) -> Result<(), SendError<Status>> {
         let key = Key::from(&status);
 

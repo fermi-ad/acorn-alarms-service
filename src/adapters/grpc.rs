@@ -3,8 +3,9 @@
 use std::time::Instant;
 
 use futures::future::join_all;
+use rust_grpc_lib::tonic::{Response, Status as TonicStatus};
+use rust_grpc_lib::{access_controlled_service, async_trait, auth::PublicContext};
 use tokio::sync::oneshot;
-use tonic::{Request, Response, Status as TonicStatus};
 use tracing::{debug, error, warn};
 
 use crate::{
@@ -18,7 +19,7 @@ use crate::{
         google::protobuf::Empty,
         services::alarm_commands::{
             AcknowledgeRequest, ActivateRequest, BypassRequest, SnapshotResponse, SnoozeRequest,
-            alarm_commands_server::AlarmCommands,
+            alarm_commands_server::{AlarmCommands, AlarmCommandsServer},
         },
     },
 };
@@ -77,13 +78,15 @@ impl AlarmCommandsService {
     }
 }
 
-#[tonic::async_trait]
+#[access_controlled_service]
+#[async_trait]
 impl AlarmCommands for AlarmCommandsService {
+    #[public]
     async fn acknowledge(
         &self,
-        request: Request<AcknowledgeRequest>,
+        ctx: PublicContext<AcknowledgeRequest>,
     ) -> Result<Response<Empty>, TonicStatus> {
-        let req = request.into_inner();
+        let req = ctx.message;
         debug!(
             "Acknowledge request for device-sources: {:?}, user: {}",
             req.devices, req.user
@@ -93,11 +96,12 @@ impl AlarmCommands for AlarmCommandsService {
             .await
     }
 
+    #[public]
     async fn activate(
         &self,
-        request: Request<ActivateRequest>,
+        ctx: PublicContext<ActivateRequest>,
     ) -> Result<Response<Empty>, TonicStatus> {
-        let req = request.into_inner();
+        let req = ctx.message;
         debug!(
             "Activate request for device-sources: {:?}, user: {}",
             req.devices, req.user
@@ -107,11 +111,12 @@ impl AlarmCommands for AlarmCommandsService {
             .await
     }
 
+    #[public]
     async fn bypass(
         &self,
-        request: Request<BypassRequest>,
+        ctx: PublicContext<BypassRequest>,
     ) -> Result<Response<Empty>, TonicStatus> {
-        let req = request.into_inner();
+        let req = ctx.message;
         debug!(
             "Bypass request for device-sources: {:?}, user: {}",
             req.devices, req.user
@@ -121,11 +126,12 @@ impl AlarmCommands for AlarmCommandsService {
             .await
     }
 
+    #[public]
     async fn snooze(
         &self,
-        request: Request<SnoozeRequest>,
+        ctx: PublicContext<SnoozeRequest>,
     ) -> Result<Response<Empty>, TonicStatus> {
-        let req = request.into_inner();
+        let req = ctx.message;
         debug!(
             "Snooze request for device-sources: {:?}, wake: {:?}, user: {}",
             req.devices, req.wake, req.user
@@ -139,9 +145,10 @@ impl AlarmCommands for AlarmCommandsService {
             .await
     }
 
+    #[public]
     async fn get_snapshot(
         &self,
-        _request: Request<Empty>,
+        _ctx: PublicContext<Empty>,
     ) -> Result<Response<SnapshotResponse>, TonicStatus> {
         debug!("Snapshot requested");
         let (sender, receiver) = oneshot::channel();

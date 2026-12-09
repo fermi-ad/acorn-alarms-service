@@ -1,11 +1,14 @@
 //! Binary entrypoint for the Acorn alarms service.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rust_env_var_lib::env_var;
+use rust_grpc_lib::{
+    auth::{KeyValidator, KeyValidatorConfig},
+    server::GrpcServer,
+};
 use rust_pubsub_lib::{KafkaSnapshot, Publisher, kafka_impl::KafkaPublisher};
 use tokio::{signal, spawn, time};
-use tonic::transport::Server;
 use tracing::{debug, error, info, warn};
 
 use adapters::{grpc::AlarmCommandsService, redis::start_redis_reader};
@@ -80,12 +83,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         metrics_log_interval,
     ));
 
+    let validator = Arc::new(KeyValidator::new(KeyValidatorConfig::from_env()?)?);
+
     // Start gRPC server
     spawn(async move {
         info!("Starting gRPC server on port 6802");
 
-        Server::builder()
-            .add_service(AlarmCommandsServer::new(grpc_service))
+        GrpcServer::builder(validator)
+            .add_service(AlarmCommandsServer::new, grpc_service)
             .serve("[::]:6802".parse().unwrap())
             .await
             .expect("gRPC server failed");
