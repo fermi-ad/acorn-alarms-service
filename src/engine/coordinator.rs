@@ -43,6 +43,8 @@ pub struct JobPort {
     pub job_outcome_rx: mpsc::Receiver<JobOutcome>,
 }
 impl JobPort {
+    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
+    #[allow(clippy::result_large_err)]
     async fn send(&self, job: Job) -> Result<(), SendError<Job>> {
         self.job_tx.send(job).await
     }

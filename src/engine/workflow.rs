@@ -63,6 +63,8 @@ impl CoordinatorWorkflowPort {
         self.job_rx.recv().await
     }
 
+    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
+    #[allow(clippy::result_large_err)]
     async fn send(&self, outgoing: JobOutcome) -> Result<(), SendError<JobOutcome>> {
         self.job_outcome_tx.send(outgoing).await
     }
@@ -78,6 +80,8 @@ impl PublishWorkflowPort {
         self.publish_outcome_rx.recv().await
     }
 
+    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
+    #[allow(clippy::result_large_err)]
     async fn send(&self, outgoing: Publish) -> Result<(), SendError<Publish>> {
         self.publish_tx.send(outgoing).await
     }
