@@ -2,8 +2,19 @@
 
 use std::time::Duration;
 
-use tokio::{sync::mpsc, time::sleep};
-use tonic::Request;
+use rust_grpc_lib::{
+    auth::{Access, PolicyTable},
+    server::GrpcServer,
+    testing::{
+        ServingStatus, assert_policy_table_conforms, health_status, public_request, test_validator,
+    },
+    tonic::{Code, transport::Channel},
+};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, oneshot},
+    time::sleep,
+};
 
 use super::*;
 use crate::{
@@ -62,7 +73,7 @@ async fn acknowledge_alarmed_device_returns_ok() {
 
     sleep(Duration::from_millis(100)).await;
 
-    let req = Request::new(AcknowledgeRequest {
+    let req = public_request(AcknowledgeRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     });
@@ -75,7 +86,7 @@ async fn acknowledge_alarmed_device_returns_ok() {
 async fn acknowledge_unknown_device_returns_invalid_argument() {
     let svc = make_service().await;
 
-    let req = Request::new(AcknowledgeRequest {
+    let req = public_request(AcknowledgeRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     });
@@ -84,7 +95,7 @@ async fn acknowledge_unknown_device_returns_invalid_argument() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().code(),
-        tonic::Code::InvalidArgument,
+        Code::InvalidArgument,
         "acknowledging an unknown device must return InvalidArgument"
     );
 }
@@ -107,7 +118,7 @@ async fn acknowledge_multiple_alarmed_devices_returns_ok() {
 
     sleep(Duration::from_millis(100)).await;
 
-    let req = Request::new(AcknowledgeRequest {
+    let req = public_request(AcknowledgeRequest {
         devices: vec!["M:BEAM#Analog".to_string(), "M:OUTTUNE#Analog".to_string()],
         user: "operator".to_string(),
     });
@@ -120,7 +131,7 @@ async fn acknowledge_multiple_alarmed_devices_returns_ok() {
 async fn bypass_non_bypassed_device_returns_ok() {
     let svc = make_service().await;
 
-    let req = Request::new(BypassRequest {
+    let req = public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     });
@@ -133,7 +144,7 @@ async fn bypass_non_bypassed_device_returns_ok() {
 async fn bypass_already_bypassed_device_returns_invalid_argument() {
     let svc = make_service().await;
 
-    svc.bypass(Request::new(BypassRequest {
+    svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     }))
@@ -143,7 +154,7 @@ async fn bypass_already_bypassed_device_returns_invalid_argument() {
     sleep(Duration::from_millis(100)).await;
 
     let result = svc
-        .bypass(Request::new(BypassRequest {
+        .bypass(public_request(BypassRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
         }))
@@ -152,7 +163,7 @@ async fn bypass_already_bypassed_device_returns_invalid_argument() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().code(),
-        tonic::Code::InvalidArgument,
+        Code::InvalidArgument,
         "bypassing an already-bypassed device must return InvalidArgument"
     );
 }
@@ -161,7 +172,7 @@ async fn bypass_already_bypassed_device_returns_invalid_argument() {
 async fn bypass_multiple_devices_returns_ok() {
     let svc = make_service().await;
 
-    let req = Request::new(BypassRequest {
+    let req = public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string(), "Z:ACLTST#Digital".to_string()],
         user: "operator".to_string(),
     });
@@ -174,7 +185,7 @@ async fn bypass_multiple_devices_returns_ok() {
 async fn activate_bypassed_device_returns_ok() {
     let svc = make_service().await;
 
-    svc.bypass(Request::new(BypassRequest {
+    svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     }))
@@ -184,7 +195,7 @@ async fn activate_bypassed_device_returns_ok() {
     sleep(Duration::from_millis(100)).await;
 
     let resp = svc
-        .activate(Request::new(ActivateRequest {
+        .activate(public_request(ActivateRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
         }))
@@ -198,7 +209,7 @@ async fn activate_non_bypassed_device_returns_invalid_argument() {
     let svc = make_service().await;
 
     let result = svc
-        .activate(Request::new(ActivateRequest {
+        .activate(public_request(ActivateRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
         }))
@@ -207,7 +218,7 @@ async fn activate_non_bypassed_device_returns_invalid_argument() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().code(),
-        tonic::Code::InvalidArgument,
+        Code::InvalidArgument,
         "activating a non-bypassed device must return InvalidArgument"
     );
 }
@@ -217,7 +228,7 @@ async fn snooze_with_wake_returns_ok() {
     let svc = make_service().await;
 
     let resp = svc
-        .snooze(Request::new(SnoozeRequest {
+        .snooze(public_request(SnoozeRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
             wake: Some(Timestamp {
@@ -235,7 +246,7 @@ async fn snooze_without_wake_returns_invalid_argument() {
     let svc = make_service().await;
 
     let result = svc
-        .snooze(Request::new(SnoozeRequest {
+        .snooze(public_request(SnoozeRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
             wake: None,
@@ -245,7 +256,7 @@ async fn snooze_without_wake_returns_invalid_argument() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().code(),
-        tonic::Code::InvalidArgument,
+        Code::InvalidArgument,
         "snooze without a wake timestamp must return InvalidArgument"
     );
 }
@@ -259,7 +270,7 @@ async fn snooze_duplicate_wake_returns_invalid_argument() {
         nanos: 0,
     });
 
-    svc.snooze(Request::new(SnoozeRequest {
+    svc.snooze(public_request(SnoozeRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
         wake,
@@ -270,7 +281,7 @@ async fn snooze_duplicate_wake_returns_invalid_argument() {
     sleep(Duration::from_millis(100)).await;
 
     let result = svc
-        .snooze(Request::new(SnoozeRequest {
+        .snooze(public_request(SnoozeRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "operator".to_string(),
             wake,
@@ -280,7 +291,7 @@ async fn snooze_duplicate_wake_returns_invalid_argument() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().code(),
-        tonic::Code::InvalidArgument,
+        Code::InvalidArgument,
         "snoozing with the same wake time must return InvalidArgument"
     );
 }
@@ -289,7 +300,7 @@ async fn snooze_duplicate_wake_returns_invalid_argument() {
 async fn get_snapshot_empty_returns_empty_list() {
     let svc = make_service().await;
 
-    let resp = svc.get_snapshot(Request::new(Empty {})).await.unwrap();
+    let resp = svc.get_snapshot(public_request(Empty {})).await.unwrap();
     assert!(
         resp.into_inner().snapshot.is_empty(),
         "snapshot of empty state machine must be empty"
@@ -300,7 +311,7 @@ async fn get_snapshot_empty_returns_empty_list() {
 async fn get_snapshot_after_bypass_contains_bypassed_entry() {
     let svc = make_service().await;
 
-    svc.bypass(Request::new(BypassRequest {
+    svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
         user: "operator".to_string(),
     }))
@@ -309,7 +320,7 @@ async fn get_snapshot_after_bypass_contains_bypassed_entry() {
 
     sleep(Duration::from_millis(100)).await;
 
-    let resp = svc.get_snapshot(Request::new(Empty {})).await.unwrap();
+    let resp = svc.get_snapshot(public_request(Empty {})).await.unwrap();
     let snapshot = resp.into_inner().snapshot;
 
     assert_eq!(
@@ -337,7 +348,7 @@ async fn get_snapshot_after_automated_alarm_contains_alarm() {
 
     sleep(Duration::from_millis(100)).await;
 
-    let resp = svc.get_snapshot(Request::new(Empty {})).await.unwrap();
+    let resp = svc.get_snapshot(public_request(Empty {})).await.unwrap();
     let snapshot = resp.into_inner().snapshot;
 
     assert_eq!(snapshot.len(), 1);
@@ -357,14 +368,14 @@ async fn dropped_state_channel_returns_internal_error() {
     };
 
     let result = svc
-        .acknowledge(Request::new(AcknowledgeRequest {
+        .acknowledge(public_request(AcknowledgeRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "op".to_string(),
         }))
         .await;
 
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err().code(), tonic::Code::Internal);
+    assert_eq!(result.unwrap_err().code(), Code::Internal);
 }
 
 #[tokio::test]
@@ -385,12 +396,70 @@ async fn full_user_queue_returns_resource_exhausted() {
     };
 
     let result = svc
-        .acknowledge(Request::new(AcknowledgeRequest {
+        .acknowledge(public_request(AcknowledgeRequest {
             devices: vec!["M:BEAM#Analog".to_string()],
             user: "op".to_string(),
         }))
         .await;
 
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err().code(), tonic::Code::ResourceExhausted);
+    assert_eq!(result.unwrap_err().code(), Code::ResourceExhausted);
+}
+
+// ---------------------------------------------------------------------------
+// Access policy declarations
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_command_is_declared_public() {
+    // Alarm commands and snapshots are intentionally callable without a token. If this
+    // requirement changes, update the attributes in `grpc.rs` and this expectation together.
+    let table = PolicyTable::for_service(AlarmCommandsServer::<AlarmCommandsService>::new);
+
+    for method in ["acknowledge", "activate", "bypass", "snooze", "getSnapshot"] {
+        assert_eq!(
+            table.lookup(method),
+            Some(Access::Public),
+            "{method} must be declared #[public]"
+        );
+    }
+    assert_eq!(
+        table.policies().count(),
+        5,
+        "a new RPC needs an explicit access decision and a row in this test"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Server wiring
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn real_server_setup_conforms_to_policy_table() {
+    const KID: &str = "alarms-test-kid";
+
+    let svc = make_service().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_stop, stop_rx) = oneshot::channel::<()>(); // dropping _stop shuts the server down
+    tokio::spawn(
+        GrpcServer::builder(test_validator(KID))
+            .add_service(AlarmCommandsServer::new, svc)
+            .serve_on_listener(listener, async {
+                let _ = stop_rx.await;
+            }),
+    );
+
+    let channel = Channel::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+
+    // The public-method check is weak against a dead server, so confirm it is up first.
+    assert_eq!(
+        health_status(channel.clone(), "").await.unwrap(),
+        ServingStatus::Serving
+    );
+    assert_policy_table_conforms(channel, AlarmCommandsServer::<AlarmCommandsService>::new).await;
 }
