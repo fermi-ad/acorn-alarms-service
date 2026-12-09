@@ -113,7 +113,7 @@ async fn run_alarm_stream<S: Stream<Item = MapMessage> + Unpin>(
         );
 
         if let Err(send_error) = automated_channel.send_automated_update(status).await {
-            log_automated_send_error(send_error);
+            log_automated_send_error(send_error.as_ref());
         }
     }
 
@@ -177,7 +177,7 @@ fn build_status_from_redis(mut redis_entries: HashMap<String, String>) -> Status
     }
 }
 
-fn log_automated_send_error(send_error: Box<dyn Error>) {
+fn log_automated_send_error(send_error: &dyn Error) {
     error!(
         "The alarms state machine has stopped working while forwarding automated updates: {send_error}"
     );

@@ -131,7 +131,10 @@ impl AlarmStateCoordinator {
 
     async fn handle_message(&mut self, message: DomainInput) -> Result<(), &'static str> {
         match message {
-            DomainInput::SnapshotRequest(sender) => self.handle_snapshot(sender),
+            DomainInput::SnapshotRequest(sender) => {
+                self.handle_snapshot(sender);
+                Ok(())
+            }
             DomainInput::AutomatedUpdate(status) => self.handle_automated_update(status).await,
             DomainInput::UserUpdate {
                 key,
@@ -146,7 +149,7 @@ impl AlarmStateCoordinator {
     }
 
     /// Returns the current confirmed snapshot to a waiting requester.
-    fn handle_snapshot(&self, sender: oneshot::Sender<AlarmsSnapshot>) -> Result<(), &'static str> {
+    fn handle_snapshot(&self, sender: oneshot::Sender<AlarmsSnapshot>) {
         let snapshot = self
             .confirmed_state
             .values()
@@ -162,7 +165,6 @@ impl AlarmStateCoordinator {
         if sender.send(snapshot).is_err() {
             error!("Failed sending alarms snapshot over the oneshot channel.");
         }
-        Ok(())
     }
 
     /// Applies an automated status update.
