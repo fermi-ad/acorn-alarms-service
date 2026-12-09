@@ -70,7 +70,7 @@ pub async fn start_redis_reader(
     let stream_key =
         env_var::get(ALARM_REDIS_STREAM_KEY).or_else(|| DEFAULT_STREAM_KEY.to_string());
 
-    let url = format!("redis://{}:{}/", host, port);
+    let url = format!("redis://{host}:{port}/");
 
     debug!(
         target = "redis_stream",

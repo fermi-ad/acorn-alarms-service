@@ -210,16 +210,13 @@ impl WorkflowHandler {
                 next
             })
             .expect("All workflow jobs have a step counter");
-        match WORKFLOW_ORDER.get(next).copied() {
-            Some(effect) => {
-                if self.dispatch_effect(effect, key.clone()).await.is_err() {
-                    self.send_failed(key).await;
-                }
-            }
-            None => {
-                error!("Overran workflow steps! Key: {key}");
+        if let Some(effect) = WORKFLOW_ORDER.get(next).copied() {
+            if self.dispatch_effect(effect, key.clone()).await.is_err() {
                 self.send_failed(key).await;
             }
+        } else {
+            error!("Overran workflow steps! Key: {key}");
+            self.send_failed(key).await;
         }
     }
 

@@ -139,7 +139,7 @@ impl AlarmCommands for AlarmCommandsService {
 
         if req.wake.is_none() {
             return Err(TonicStatus::invalid_argument("wake timestamp is required"));
-        };
+        }
 
         self.submit_and_confirm_user_update(&req.devices, UserAction::Bypass(req.wake), &req.user)
             .await

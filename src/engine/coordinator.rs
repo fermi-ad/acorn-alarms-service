@@ -176,7 +176,7 @@ impl AlarmStateCoordinator {
             .cloned()
             .collect();
         if sender.send(snapshot).is_err() {
-            error!("Failed sending alarms snapshot over the oneshot channel.")
+            error!("Failed sending alarms snapshot over the oneshot channel.");
         }
         Ok(())
     }
@@ -216,9 +216,7 @@ impl AlarmStateCoordinator {
         confirmation: Confirmation,
     ) -> Result<(), &'static str> {
         let latest_status = self.get_latest_status(&key);
-        let latest_state = latest_status
-            .map(|status| status.state())
-            .unwrap_or(State::Unknown);
+        let latest_state = latest_status.map_or(State::Unknown, Status::state);
         let latest_wake = latest_status.and_then(|status| status.wake);
 
         if user_action_allowed(latest_state, latest_wake, &action) {
@@ -230,7 +228,7 @@ impl AlarmStateCoordinator {
                 .speculative_state
                 .insert(key.clone(), (updated_status.clone(), id));
             if in_flight.is_none() {
-                self.send_next_for(&key).await?
+                self.send_next_for(&key).await?;
             }
         } else {
             let _ = confirmation.send(Err(UpdateError::StateNotAllowed(StateTransition {
