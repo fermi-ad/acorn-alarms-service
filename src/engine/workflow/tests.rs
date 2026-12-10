@@ -2,13 +2,10 @@
 
 use std::time::Duration;
 
-use tokio::{sync::mpsc, time::timeout};
+use tokio::time::timeout;
 
 use crate::{
-    engine::workflow::{
-        CoordinatorWorkflowPort, Job, JobOutcome, PublishWorkflowPort, SnoozeWorkflowPort,
-        WorkflowHandler,
-    },
+    engine::workflow::{Job, JobOutcome, WorkflowHandler},
     metrics::Metrics,
     model::{
         errors::SymmetricalResult,
@@ -16,6 +13,7 @@ use crate::{
         publish::{Publish, PublishOutcome},
         snooze::{SnoozeInput, SnoozeOutcome},
     },
+    port::{Port, new_channel_pair},
     proto::{
         common::alarm::{
             Status,
@@ -29,14 +27,11 @@ use crate::{
 const CHAN_CAP: usize = 16;
 const TIMEOUT_SECS: u64 = 2;
 
-type ChannelHandles = (
-    mpsc::Sender<Job>,
-    mpsc::Receiver<JobOutcome>,
-    mpsc::Receiver<SnoozeInput>,
-    mpsc::Sender<SnoozeOutcome>,
-    mpsc::Receiver<Publish>,
-    mpsc::Sender<PublishOutcome>,
-);
+struct ChannelHandles {
+    job: Port<JobOutcome, Job>,
+    snooze: Port<SnoozeInput, SnoozeOutcome>,
+    publish: Port<Publish, PublishOutcome>,
+}
 
 fn make_key(s: &str) -> Key {
     Key::try_from(s).unwrap()
@@ -60,51 +55,29 @@ fn make_job(key: Key, status: Status, user_initiated: bool) -> Job {
 /// - `snooze_outcome_tx`: send `SnoozeOutcome` replies back to the handler
 /// - `publish_rx`: receive `Publish` commands dispatched by the handler
 /// - `publish_outcome_tx`: send `PublishOutcome` replies back to the handler
-fn make_handler() -> ChannelHandles {
-    let (job_tx, job_rx) = mpsc::channel(CHAN_CAP);
-    let (job_outcome_tx, job_outcome_rx) = mpsc::channel(CHAN_CAP);
-    let (snooze_tx, snooze_rx) = mpsc::channel(CHAN_CAP);
-    let (snooze_outcome_tx, snooze_outcome_rx) = mpsc::channel(CHAN_CAP);
-    let (publish_tx, publish_rx) = mpsc::channel(CHAN_CAP);
-    let (publish_outcome_tx, publish_outcome_rx) = mpsc::channel(CHAN_CAP);
+fn make_handles() -> ChannelHandles {
+    let (job_port, workflow_job_port) = new_channel_pair(CHAN_CAP);
+    let (snooze_port, workflow_snooze_port) = new_channel_pair(CHAN_CAP);
+    let (publish_port, workflow_publish_port) = new_channel_pair(CHAN_CAP);
 
     let handler = WorkflowHandler::new(
-        CoordinatorWorkflowPort {
-            job_rx,
-            job_outcome_tx,
-        },
-        PublishWorkflowPort {
-            publish_outcome_rx,
-            publish_tx,
-        },
-        SnoozeWorkflowPort {
-            snooze_outcome_rx,
-            snooze_tx,
-        },
+        workflow_job_port,
+        workflow_publish_port,
+        workflow_snooze_port,
         Metrics::new(&DEFAULT_TEST_QUEUE_CONFIG),
     );
     tokio::spawn(handler.start());
 
-    (
-        job_tx,
-        job_outcome_rx,
-        snooze_rx,
-        snooze_outcome_tx,
-        publish_rx,
-        publish_outcome_tx,
-    )
+    ChannelHandles {
+        job: job_port,
+        snooze: snooze_port,
+        publish: publish_port,
+    }
 }
 
 #[tokio::test]
 async fn new_job_dispatches_snooze_first() {
-    let (
-        job_tx,
-        _job_outcome_rx,
-        mut snooze_rx,
-        _snooze_outcome_tx,
-        mut publish_rx,
-        _publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let mut status = make_status("M:BEAM", State::Bypassed, Source::Analog);
@@ -113,31 +86,28 @@ async fn new_job_dispatches_snooze_first() {
         nanos: 0,
     });
 
-    job_tx.send(make_job(key, status, false)).await.unwrap();
+    handles
+        .job
+        .send(make_job(key, status, false))
+        .await
+        .unwrap();
 
     // Snooze must arrive before publish
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out waiting for snooze command")
         .expect("snooze channel closed");
 
     // Publish channel must still be empty at this point
     assert!(
-        publish_rx.try_recv().is_err(),
+        handles.publish.try_recv().is_err(),
         "publish must not be dispatched before snooze is acknowledged"
     );
 }
 
 #[tokio::test]
 async fn snooze_accepted_then_dispatches_publish() {
-    let (
-        job_tx,
-        _job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        mut publish_rx,
-        _publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let mut status = make_status(
@@ -150,25 +120,27 @@ async fn snooze_accepted_then_dispatches_publish() {
         nanos: 0,
     });
 
-    job_tx
+    handles
+        .job
         .send(make_job(key.clone(), status, false))
         .await
         .unwrap();
 
     // Consume the snooze command
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out waiting for snooze command")
         .expect("snooze channel closed");
 
     // Reply with Accepted
-    snooze_outcome_tx
+    handles
+        .snooze
         .send(SnoozeOutcome::Accepted { key })
         .await
         .unwrap();
 
     // Now publish must arrive
-    let publish = timeout(Duration::from_secs(TIMEOUT_SECS), publish_rx.recv())
+    let publish = timeout(Duration::from_secs(TIMEOUT_SECS), handles.publish.recv())
         .await
         .expect("timed out waiting for publish command")
         .expect("publish channel closed");
@@ -181,14 +153,7 @@ async fn snooze_accepted_then_dispatches_publish() {
 
 #[tokio::test]
 async fn publish_success_sends_committed_outcome() {
-    let (
-        job_tx,
-        mut job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        mut publish_rx,
-        publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let status = make_status(
@@ -197,34 +162,37 @@ async fn publish_success_sends_committed_outcome() {
         crate::proto::common::alarm::status::Source::Analog,
     );
 
-    job_tx
+    handles
+        .job
         .send(make_job(key.clone(), status, false))
         .await
         .unwrap();
 
     // Consume snooze (Cancel for non-Bypassed)
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out waiting for snooze command")
         .expect("snooze channel closed");
-    snooze_outcome_tx
+    handles
+        .snooze
         .send(SnoozeOutcome::Accepted { key: key.clone() })
         .await
         .unwrap();
 
     // Consume publish
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), publish_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.publish.recv())
         .await
         .expect("timed out waiting for publish command")
         .expect("publish channel closed");
 
     // Reply with success
-    publish_outcome_tx
+    handles
+        .publish
         .send(PublishOutcome::Single(SymmetricalResult::Ok(key)))
         .await
         .unwrap();
 
-    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), job_outcome_rx.recv())
+    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), handles.job.recv())
         .await
         .expect("timed out waiting for job outcome")
         .expect("job outcome channel closed");
@@ -237,14 +205,7 @@ async fn publish_success_sends_committed_outcome() {
 
 #[tokio::test]
 async fn publish_failure_sends_failed_outcome() {
-    let (
-        job_tx,
-        mut job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        mut publish_rx,
-        publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let status = make_status(
@@ -253,31 +214,34 @@ async fn publish_failure_sends_failed_outcome() {
         crate::proto::common::alarm::status::Source::Analog,
     );
 
-    job_tx
+    handles
+        .job
         .send(make_job(key.clone(), status, false))
         .await
         .unwrap();
 
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out")
         .expect("closed");
-    snooze_outcome_tx
+    handles
+        .snooze
         .send(SnoozeOutcome::Accepted { key: key.clone() })
         .await
         .unwrap();
 
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), publish_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.publish.recv())
         .await
         .expect("timed out")
         .expect("closed");
 
-    publish_outcome_tx
+    handles
+        .publish
         .send(PublishOutcome::Single(SymmetricalResult::Err(key)))
         .await
         .unwrap();
 
-    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), job_outcome_rx.recv())
+    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), handles.job.recv())
         .await
         .expect("timed out waiting for job outcome")
         .expect("job outcome channel closed");
@@ -290,14 +254,7 @@ async fn publish_failure_sends_failed_outcome() {
 
 #[tokio::test]
 async fn snooze_invalid_wake_sends_failed_outcome() {
-    let (
-        job_tx,
-        mut job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        _publish_rx,
-        _publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let mut status = make_status(
@@ -310,22 +267,24 @@ async fn snooze_invalid_wake_sends_failed_outcome() {
         nanos: 0,
     });
 
-    job_tx
+    handles
+        .job
         .send(make_job(key.clone(), status, true))
         .await
         .unwrap();
 
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out")
         .expect("closed");
 
-    snooze_outcome_tx
+    handles
+        .snooze
         .send(SnoozeOutcome::InvalidWake { key })
         .await
         .unwrap();
 
-    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), job_outcome_rx.recv())
+    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), handles.job.recv())
         .await
         .expect("timed out waiting for job outcome")
         .expect("job outcome channel closed");
@@ -338,14 +297,7 @@ async fn snooze_invalid_wake_sends_failed_outcome() {
 
 #[tokio::test]
 async fn snooze_expiry_sends_wake_outcome() {
-    let (
-        job_tx,
-        mut job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        _publish_rx,
-        _publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key = make_key("M:BEAM#Analog");
     let mut status = make_status(
@@ -358,22 +310,24 @@ async fn snooze_expiry_sends_wake_outcome() {
         nanos: 0,
     });
 
-    job_tx
+    handles
+        .job
         .send(make_job(key.clone(), status, false))
         .await
         .unwrap();
 
-    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+    let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
         .await
         .expect("timed out")
         .expect("closed");
 
-    snooze_outcome_tx
+    handles
+        .snooze
         .send(SnoozeOutcome::Expired { key: key.clone() })
         .await
         .unwrap();
 
-    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), job_outcome_rx.recv())
+    let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), handles.job.recv())
         .await
         .expect("timed out waiting for job outcome")
         .expect("job outcome channel closed");
@@ -386,14 +340,7 @@ async fn snooze_expiry_sends_wake_outcome() {
 
 #[tokio::test]
 async fn automated_batch_outcome_dispatches_all_results() {
-    let (
-        job_tx,
-        mut job_outcome_rx,
-        mut snooze_rx,
-        snooze_outcome_tx,
-        mut publish_rx,
-        publish_outcome_tx,
-    ) = make_handler();
+    let mut handles = make_handles();
 
     let key1 = make_key("M:BEAM#Analog");
     let key2 = make_key("Z:ACLTST#Digital");
@@ -405,30 +352,33 @@ async fn automated_batch_outcome_dispatches_all_results() {
             State::Alarmed,
             crate::proto::common::alarm::status::Source::Analog,
         );
-        job_tx
+        handles
+            .job
             .send(make_job(key.clone(), status, false))
             .await
             .unwrap();
 
         // Drain snooze for each job
-        let snooze = timeout(Duration::from_secs(TIMEOUT_SECS), snooze_rx.recv())
+        let snooze = timeout(Duration::from_secs(TIMEOUT_SECS), handles.snooze.recv())
             .await
             .expect("timed out waiting for snooze")
             .expect("snooze channel closed");
-        snooze_outcome_tx
+        handles
+            .snooze
             .send(SnoozeOutcome::Accepted { key: snooze.key })
             .await
             .unwrap();
 
         // Drain publish for each job
-        let _ = timeout(Duration::from_secs(TIMEOUT_SECS), publish_rx.recv())
+        let _ = timeout(Duration::from_secs(TIMEOUT_SECS), handles.publish.recv())
             .await
             .expect("timed out waiting for publish")
             .expect("publish channel closed");
     }
 
     // Send a batch outcome for both keys
-    publish_outcome_tx
+    handles
+        .publish
         .send(PublishOutcome::Batch(vec![
             SymmetricalResult::Ok(key1),
             SymmetricalResult::Ok(key2),
@@ -438,7 +388,7 @@ async fn automated_batch_outcome_dispatches_all_results() {
 
     // Both JobOutcome messages must arrive
     for _ in 0..2 {
-        let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), job_outcome_rx.recv())
+        let outcome = timeout(Duration::from_secs(TIMEOUT_SECS), handles.job.recv())
             .await
             .expect("timed out waiting for job outcome")
             .expect("job outcome channel closed");

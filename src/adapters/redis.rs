@@ -12,7 +12,6 @@ use std::{collections::HashMap, error::Error};
 use chrono::Utc;
 use rust_env_var_lib::env_var;
 use rust_pubsub_lib::{MapMessage, Message, RedisStreamSubscriber, Subscriber};
-use tokio::sync::mpsc;
 use tokio_stream::{Stream, StreamExt};
 use tracing::{debug, error, warn};
 
@@ -178,7 +177,7 @@ fn build_status_from_redis(mut redis_entries: HashMap<String, String>) -> Status
     }
 }
 
-fn log_automated_send_error(send_error: mpsc::error::SendError<Status>) {
+fn log_automated_send_error(send_error: Box<dyn Error>) {
     error!(
         "The alarms state machine has stopped working while forwarding automated updates: {send_error}"
     );

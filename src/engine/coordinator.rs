@@ -3,10 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use tokio::sync::{
-    mpsc::{self, error::SendError},
-    oneshot,
-};
+use tokio::sync::{mpsc, oneshot};
 use tracing::error;
 
 use crate::{
@@ -20,6 +17,7 @@ use crate::{
         key::Key,
         user_action::UserAction,
     },
+    port::Port,
     proto::{
         common::alarm::{Status, status::State},
         google::protobuf::Timestamp,
@@ -38,21 +36,7 @@ const WORKFLOW_HANDLER_STOPPED: &str = "Workflow handler stopped running!";
 ///
 /// `job_tx` sends new [`Job`] values to the workflow handler; `job_outcome_rx` receives
 /// [`JobOutcome`] values back after each job completes its effect pipeline.
-pub struct JobPort {
-    pub job_tx: mpsc::Sender<Job>,
-    pub job_outcome_rx: mpsc::Receiver<JobOutcome>,
-}
-impl JobPort {
-    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
-    #[allow(clippy::result_large_err)]
-    async fn send(&self, job: Job) -> Result<(), SendError<Job>> {
-        self.job_tx.send(job).await
-    }
-
-    async fn recv(&mut self) -> Option<JobOutcome> {
-        self.job_outcome_rx.recv().await
-    }
-}
+pub type JobPort = Port<JobOutcome, Job>;
 
 /// Owns alarm-state decisions and reconciles job outcomes back into domain state.
 ///

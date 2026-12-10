@@ -9,6 +9,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    future::ready,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,7 +18,7 @@ use rust_pubsub_lib::{
     KafkaPublisher, KafkaSubscriber, KafkaTestHarness, Message, MessageStream, PubSubError,
     Publisher, StringMessage, Subscriber,
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::time::timeout;
 use tokio_stream::StreamExt;
 
 use super::*;
@@ -27,6 +28,7 @@ use crate::{
         key::Key,
         publish::{Publish, PublishDetails},
     },
+    port::new_channel_pair,
     proto::common::alarm::{
         Status,
         status::{Source, State},
@@ -70,7 +72,7 @@ impl Publisher for ControlledPublisher {
         Self::new([])
     }
 
-    async fn publish<M: Message>(&self, message: M) -> Result<(), PubSubError> {
+    fn publish<M: Message>(&self, message: M) -> impl Future<Output = Result<(), PubSubError>> {
         let bytes = message.into_bytes();
         let decoded = StringMessage::from_bytes(bytes.key_ref(), bytes.value_ref());
         let key = decoded
@@ -91,40 +93,34 @@ impl Publisher for ControlledPublisher {
             .and_then(VecDeque::pop_front)
             .unwrap_or(PublishBehavior::Fail);
 
-        match behavior {
+        ready(match behavior {
             PublishBehavior::Succeed => Ok(()),
             PublishBehavior::Fail => Err(PubSubError::default()),
-        }
+        })
     }
 }
 
 fn make_pipeline<P: Publisher + Send + Sync + 'static>(
     publisher: P,
-) -> (mpsc::Sender<Publish>, mpsc::Receiver<PublishOutcome>) {
-    let (publish_tx, publish_rx) = mpsc::channel::<Publish>(TEST_PIPELINE_CAPACITY);
-    let (publish_outcome_tx, publish_outcome_rx) =
-        mpsc::channel::<PublishOutcome>(TEST_PIPELINE_CAPACITY);
-    let port = PublishEffectPort {
-        publish_rx,
-        publish_outcome_tx,
-    };
+) -> Port<PublishOutcome, Publish> {
+    let (handle, port) = new_channel_pair(TEST_PIPELINE_CAPACITY);
     tokio::spawn(run_publish_engine(
         publisher,
         port,
         Metrics::new(&DEFAULT_TEST_QUEUE_CONFIG),
     ));
-    (publish_tx, publish_outcome_rx)
+    handle
 }
 
-async fn recv_delivery_outcome(rx: &mut mpsc::Receiver<PublishOutcome>) -> PublishOutcome {
-    timeout(Duration::from_secs(2), rx.recv())
+async fn recv_delivery_outcome(rx: impl Future<Output = Option<PublishOutcome>>) -> PublishOutcome {
+    timeout(Duration::from_secs(2), rx)
         .await
         .expect("timed out waiting for delivery outcome")
         .expect("outcome channel closed unexpectedly")
 }
 
 async fn recv_automated_batch(
-    rx: &mut mpsc::Receiver<PublishOutcome>,
+    rx: impl Future<Output = Option<PublishOutcome>>,
 ) -> Vec<crate::model::errors::SymmetricalResult<Key>> {
     match recv_delivery_outcome(rx).await {
         PublishOutcome::Batch(batch) => batch,
@@ -147,9 +143,9 @@ fn user_publish(device: &str, source: Source, state: State, user: &str) -> Publi
 
 #[tokio::test]
 async fn user_update_success_routes_single_delivery_success() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init());
+    let mut handle = make_pipeline(TestPub::init());
 
-    publish_tx
+    handle
         .send(user_publish(
             "M:BEAM",
             Source::Analog,
@@ -159,15 +155,15 @@ async fn user_update_success_routes_single_delivery_success() {
         .await
         .unwrap();
 
-    let outcome = recv_delivery_outcome(&mut outcome_rx).await;
+    let outcome = recv_delivery_outcome(handle.recv()).await;
     assert!(matches!(outcome, PublishOutcome::Single(ref r) if r.is_ok()));
 }
 
 #[tokio::test]
 async fn user_update_publish_failure_routes_single_retryable_failure() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init_throwing());
+    let mut handle = make_pipeline(TestPub::init_throwing());
 
-    publish_tx
+    handle
         .send(user_publish(
             "M:BEAM",
             Source::Analog,
@@ -177,33 +173,33 @@ async fn user_update_publish_failure_routes_single_retryable_failure() {
         .await
         .unwrap();
 
-    match recv_delivery_outcome(&mut outcome_rx).await {
+    match recv_delivery_outcome(handle.recv()).await {
         PublishOutcome::Single(result) => {
             assert!(!result.is_ok(), "expected a failure result");
         }
-        _ => panic!("expected single failed delivery result"),
+        PublishOutcome::Batch(_) => panic!("expected single failed delivery result"),
     }
 }
 
 #[tokio::test]
 async fn automated_update_success_routes_batched_delivery_success() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init());
+    let mut handle = make_pipeline(TestPub::init());
 
-    publish_tx
+    handle
         .send(automated_publish("M:BEAM", Source::Analog, State::Alarmed))
         .await
         .unwrap();
 
-    let results = recv_automated_batch(&mut outcome_rx).await;
+    let results = recv_automated_batch(handle.recv()).await;
     assert_eq!(results.len(), 1, "expected exactly one result in the batch");
     assert!(results[0].is_ok());
 }
 
 #[tokio::test]
 async fn automated_update_publish_failure_routes_batched_retryable_failure() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init_throwing());
+    let mut handle = make_pipeline(TestPub::init_throwing());
 
-    publish_tx
+    handle
         .send(automated_publish(
             "Z:ACLTST",
             Source::Digital,
@@ -212,7 +208,7 @@ async fn automated_update_publish_failure_routes_batched_retryable_failure() {
         .await
         .unwrap();
 
-    let results = recv_automated_batch(&mut outcome_rx).await;
+    let results = recv_automated_batch(handle.recv()).await;
     assert_eq!(results.len(), 1, "expected exactly one result in the batch");
     assert!(!results[0].is_ok(), "expected failed delivery result");
 }
@@ -226,25 +222,25 @@ async fn two_publishes_for_same_key_both_go_in_flight_independently() {
         vec![PublishBehavior::Succeed, PublishBehavior::Succeed],
     )]);
     let sent = publisher.clone();
-    let (publish_tx, mut outcome_rx) = make_pipeline(publisher);
+    let mut handle = make_pipeline(publisher);
 
-    publish_tx
+    handle
         .send(automated_publish("M:BEAM", Source::Analog, State::Alarmed))
         .await
         .unwrap();
-    publish_tx
+    handle
         .send(automated_publish("M:BEAM", Source::Analog, State::Latched))
         .await
         .unwrap();
 
     // Both should complete and appear in the batch
-    let batch = recv_automated_batch(&mut outcome_rx).await;
+    let batch = recv_automated_batch(handle.recv()).await;
     assert!(
         !batch.is_empty(),
         "at least one result must arrive in the batch"
     );
     assert!(
-        batch.iter().all(|r| r.is_ok()),
+        batch.iter().all(SymmetricalResult::is_ok),
         "all results should succeed"
     );
 
@@ -258,9 +254,9 @@ async fn two_publishes_for_same_key_both_go_in_flight_independently() {
 
 #[tokio::test]
 async fn user_completion_is_not_batched_behind_automated_results() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init());
+    let mut handle = make_pipeline(TestPub::init());
 
-    publish_tx
+    handle
         .send(automated_publish(
             "AUTO:ONE",
             Source::Analog,
@@ -268,7 +264,7 @@ async fn user_completion_is_not_batched_behind_automated_results() {
         ))
         .await
         .unwrap();
-    publish_tx
+    handle
         .send(user_publish(
             "USER:ONE",
             Source::Digital,
@@ -278,13 +274,13 @@ async fn user_completion_is_not_batched_behind_automated_results() {
         .await
         .unwrap();
 
-    let first = recv_delivery_outcome(&mut outcome_rx).await;
+    let first = recv_delivery_outcome(handle.recv()).await;
     assert!(
         matches!(first, PublishOutcome::Single(ref r) if r.is_ok()),
         "user completion should be forwarded immediately as a single result"
     );
 
-    let second = recv_delivery_outcome(&mut outcome_rx).await;
+    let second = recv_delivery_outcome(handle.recv()).await;
     assert!(
         matches!(second, PublishOutcome::Batch(ref batch) if batch.len() == 1),
         "automated completion should still arrive as a batch"
@@ -293,38 +289,41 @@ async fn user_completion_is_not_batched_behind_automated_results() {
 
 #[tokio::test]
 async fn automated_batch_flushed_when_buffer_reaches_capacity() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init());
+    let mut handle = make_pipeline(TestPub::init());
 
     for id in 0..TEST_PIPELINE_CAPACITY as u64 {
         let device = format!("DEV{id}");
-        publish_tx
+        handle
             .send(automated_publish(&device, Source::Analog, State::Alarmed))
             .await
             .unwrap();
     }
 
-    let results = recv_automated_batch(&mut outcome_rx).await;
+    let results = recv_automated_batch(handle.recv()).await;
     assert_eq!(
         results.len(),
         TEST_PIPELINE_CAPACITY,
         "bounded action queue should flush once the completed batch reaches channel capacity"
     );
-    assert!(results.iter().all(|r| r.is_ok()), "all results must be Ok");
+    assert!(
+        results.iter().all(SymmetricalResult::is_ok),
+        "all results must be Ok"
+    );
 }
 
 #[tokio::test]
 async fn partial_batch_flushed_on_timer() {
-    let (publish_tx, mut outcome_rx) = make_pipeline(TestPub::init());
+    let mut handle = make_pipeline(TestPub::init());
 
     for id in 0..3u64 {
         let device = format!("DEV{id}");
-        publish_tx
+        handle
             .send(automated_publish(&device, Source::Analog, State::Alarmed))
             .await
             .unwrap();
     }
 
-    let results = recv_automated_batch(&mut outcome_rx).await;
+    let results = recv_automated_batch(handle.recv()).await;
     assert_eq!(
         results.len(),
         3,
@@ -334,9 +333,8 @@ async fn partial_batch_flushed_on_timer() {
 
 #[tokio::test]
 async fn pipeline_exits_when_state_queue_receiver_is_dropped() {
-    let (publish_tx, outcome_rx) = make_pipeline(TestPub::init());
-    drop(outcome_rx);
-    drop(publish_tx);
+    let handle = make_pipeline(TestPub::init());
+    drop(handle);
     tokio::task::yield_now().await;
 }
 
@@ -344,13 +342,13 @@ async fn pipeline_exits_when_state_queue_receiver_is_dropped() {
 async fn message_body_is_json_status() {
     let dropbox = Arc::default();
     let test_pub = TestPub::init_inspectable(Arc::clone(&dropbox));
-    let (publish_tx, mut outcome_rx) = make_pipeline(test_pub);
+    let mut handle = make_pipeline(test_pub);
 
     let key = Key::try_from("Z:ACLTST#Digital").unwrap();
     let mut status = make_status("Z:ACLTST", State::Bypassed, Source::Digital);
     status.user = "operator".to_string();
 
-    publish_tx
+    handle
         .send(Publish::User(PublishDetails {
             key: key.clone(),
             status: status.clone(),
@@ -358,7 +356,7 @@ async fn message_body_is_json_status() {
         .await
         .unwrap();
 
-    let outcome = recv_delivery_outcome(&mut outcome_rx).await;
+    let outcome = recv_delivery_outcome(handle.recv()).await;
     assert!(matches!(outcome, PublishOutcome::Single(ref r) if r.is_ok()));
 
     let json = serde_json::to_string(&status).expect("Status must be JSON-serializable");
@@ -381,12 +379,12 @@ async fn kafka_publish_reaches_broker_with_correct_key() {
     let mut stream: MessageStream<StringMessage> = subscriber.get_stream().await;
 
     let publisher = KafkaPublisher::new(host.clone(), topic.clone());
-    let (publish_tx, mut outcome_rx) = make_pipeline(publisher);
+    let mut handle = make_pipeline(publisher);
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let status = make_status("M:BEAM", State::Alarmed, Source::Analog);
 
-    publish_tx
+    handle
         .send(Publish::Automated(PublishDetails {
             key: key.clone(),
             status: status.clone(),
@@ -394,7 +392,7 @@ async fn kafka_publish_reaches_broker_with_correct_key() {
         .await
         .unwrap();
 
-    let results = recv_automated_batch(&mut outcome_rx).await;
+    let results = recv_automated_batch(handle.recv()).await;
     assert_eq!(results.len(), 1);
     assert!(results[0].is_ok());
 

@@ -15,10 +15,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use chrono::{DateTime, Utc};
-use tokio::{
-    sync::mpsc::{self, error::SendError},
-    time::Instant,
-};
+use tokio::{sync::mpsc::error::SendError, time::Instant};
 use tokio_stream::StreamExt;
 use tokio_util::time::{DelayQueue, delay_queue::Key as DelayTaskKey};
 
@@ -28,6 +25,7 @@ use crate::{
         key::Key as AlarmKey,
         snooze::{Snooze, SnoozeInput, SnoozeOutcome},
     },
+    port::Port,
     proto::google::protobuf::Timestamp,
 };
 
@@ -35,19 +33,7 @@ use crate::{
 mod tests;
 
 /// Channel pair used by the workflow handler to communicate with the snooze scheduler.
-pub struct SnoozeEffectPort {
-    pub snooze_rx: mpsc::Receiver<SnoozeInput>,
-    pub snooze_outcome_tx: mpsc::Sender<SnoozeOutcome>,
-}
-impl SnoozeEffectPort {
-    async fn recv(&mut self) -> Option<SnoozeInput> {
-        self.snooze_rx.recv().await
-    }
-
-    async fn send(&self, outgoing: SnoozeOutcome) -> Result<(), SendError<SnoozeOutcome>> {
-        self.snooze_outcome_tx.send(outgoing).await
-    }
-}
+pub type SnoozeEffectPort = Port<SnoozeInput, SnoozeOutcome>;
 
 /// Run the snooze scheduler event loop.
 ///
