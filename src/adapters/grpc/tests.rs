@@ -32,8 +32,8 @@ use crate::{
     test_utils::{DEFAULT_TEST_QUEUE_CONFIG, get_runtime},
 };
 
-async fn make_service() -> AlarmCommandsService {
-    let ingress = get_runtime().await;
+fn make_service() -> AlarmCommandsService {
+    let ingress = get_runtime();
     AlarmCommandsService {
         user_channel: ingress.user_tx,
         metrics: ingress.metrics,
@@ -59,7 +59,7 @@ fn alarmed_status(device: &str, source: Source) -> Status {
 
 #[tokio::test]
 async fn acknowledge_alarmed_device_returns_ok() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
     let svc = AlarmCommandsService {
         user_channel: ingress.user_tx.clone(),
         metrics: ingress.metrics.clone(),
@@ -84,7 +84,7 @@ async fn acknowledge_alarmed_device_returns_ok() {
 
 #[tokio::test]
 async fn acknowledge_unknown_device_returns_invalid_argument() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let req = public_request(AcknowledgeRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
@@ -102,7 +102,7 @@ async fn acknowledge_unknown_device_returns_invalid_argument() {
 
 #[tokio::test]
 async fn acknowledge_multiple_alarmed_devices_returns_ok() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
     let svc = AlarmCommandsService {
         user_channel: ingress.user_tx.clone(),
         metrics: ingress.metrics.clone(),
@@ -129,7 +129,7 @@ async fn acknowledge_multiple_alarmed_devices_returns_ok() {
 
 #[tokio::test]
 async fn bypass_non_bypassed_device_returns_ok() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let req = public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
@@ -142,7 +142,7 @@ async fn bypass_non_bypassed_device_returns_ok() {
 
 #[tokio::test]
 async fn bypass_already_bypassed_device_returns_invalid_argument() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
@@ -170,7 +170,7 @@ async fn bypass_already_bypassed_device_returns_invalid_argument() {
 
 #[tokio::test]
 async fn bypass_multiple_devices_returns_ok() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let req = public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string(), "Z:ACLTST#Digital".to_string()],
@@ -183,7 +183,7 @@ async fn bypass_multiple_devices_returns_ok() {
 
 #[tokio::test]
 async fn activate_bypassed_device_returns_ok() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
@@ -206,7 +206,7 @@ async fn activate_bypassed_device_returns_ok() {
 
 #[tokio::test]
 async fn activate_non_bypassed_device_returns_invalid_argument() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let result = svc
         .activate(public_request(ActivateRequest {
@@ -225,7 +225,7 @@ async fn activate_non_bypassed_device_returns_invalid_argument() {
 
 #[tokio::test]
 async fn snooze_with_wake_returns_ok() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let resp = svc
         .snooze(public_request(SnoozeRequest {
@@ -243,7 +243,7 @@ async fn snooze_with_wake_returns_ok() {
 
 #[tokio::test]
 async fn snooze_without_wake_returns_invalid_argument() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let result = svc
         .snooze(public_request(SnoozeRequest {
@@ -263,7 +263,7 @@ async fn snooze_without_wake_returns_invalid_argument() {
 
 #[tokio::test]
 async fn snooze_duplicate_wake_returns_invalid_argument() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let wake = Some(Timestamp {
         seconds: 9_999_999_999,
@@ -298,7 +298,7 @@ async fn snooze_duplicate_wake_returns_invalid_argument() {
 
 #[tokio::test]
 async fn get_snapshot_empty_returns_empty_list() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     let resp = svc.get_snapshot(public_request(Empty {})).await.unwrap();
     assert!(
@@ -309,7 +309,7 @@ async fn get_snapshot_empty_returns_empty_list() {
 
 #[tokio::test]
 async fn get_snapshot_after_bypass_contains_bypassed_entry() {
-    let svc = make_service().await;
+    let svc = make_service();
 
     svc.bypass(public_request(BypassRequest {
         devices: vec!["M:BEAM#Analog".to_string()],
@@ -334,7 +334,7 @@ async fn get_snapshot_after_bypass_contains_bypassed_entry() {
 
 #[tokio::test]
 async fn get_snapshot_after_automated_alarm_contains_alarm() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
     let svc = AlarmCommandsService {
         user_channel: ingress.user_tx.clone(),
         metrics: ingress.metrics.clone(),
@@ -438,7 +438,7 @@ fn every_command_is_declared_public() {
 async fn real_server_setup_conforms_to_policy_table() {
     const KID: &str = "alarms-test-kid";
 
-    let svc = make_service().await;
+    let svc = make_service();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (_stop, stop_rx) = oneshot::channel::<()>(); // dropping _stop shuts the server down

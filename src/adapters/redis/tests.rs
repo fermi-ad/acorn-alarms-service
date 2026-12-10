@@ -1,4 +1,4 @@
-//! Unit tests for the redis_stream module.
+//! Unit tests for the `redis_stream` module.
 
 use super::*;
 
@@ -47,7 +47,7 @@ fn device_already_uppercase_is_unchanged() {
 fn missing_device_field_yields_empty_string() {
     let map = make_map(&[("severity", "HIGH"), ("source", "ANALOG")]);
     let status = build_status_from_redis(map);
-    assert!(status.device.is_empty());
+    assert_eq!(status.device, "");
 }
 
 #[test]
@@ -258,14 +258,14 @@ fn acknowledgeable_is_always_false() {
 fn epics_type_defaults_to_empty_string() {
     let map = make_map(&[("device", "D"), ("severity", "HIGH"), ("source", "ANALOG")]);
     let status = build_status_from_redis(map);
-    assert!(status.epics_type.is_empty());
+    assert_eq!(status.epics_type, "");
 }
 
 #[test]
 fn user_defaults_to_empty_string() {
     let map = make_map(&[("device", "D"), ("severity", "HIGH"), ("source", "ANALOG")]);
     let status = build_status_from_redis(map);
-    assert!(status.user.is_empty());
+    assert_eq!(status.user, "");
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn wake_defaults_to_none() {
 #[test]
 fn empty_map_produces_empty_device_and_unknown_fields() {
     let status = build_status_from_redis(HashMap::new());
-    assert!(status.device.is_empty());
+    assert_eq!(status.device, "");
     assert_eq!(severity_of(&status), Severity::Unknown);
     assert_eq!(state_of(&status), State::Unknown);
     assert_eq!(source_of(&status), Source::Unknown);

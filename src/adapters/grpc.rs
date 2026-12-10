@@ -70,7 +70,7 @@ impl AlarmCommandsService {
                 user: user.to_string(),
                 confirmation: sender,
             }) {
-                return Err(map_user_send_error(e));
+                return Err(map_user_send_error(&e));
             }
         }
 
@@ -139,7 +139,7 @@ impl AlarmCommands for AlarmCommandsService {
 
         if req.wake.is_none() {
             return Err(TonicStatus::invalid_argument("wake timestamp is required"));
-        };
+        }
 
         self.submit_and_confirm_user_update(&req.devices, UserAction::Bypass(req.wake), &req.user)
             .await
@@ -156,7 +156,7 @@ impl AlarmCommands for AlarmCommandsService {
             .user_channel
             .try_send(DomainInput::SnapshotRequest(sender))
         {
-            return Err(map_user_send_error(e));
+            return Err(map_user_send_error(&e));
         }
         match receiver.await {
             Ok(snapshot) => {
@@ -222,12 +222,12 @@ async fn handle_confirmation(
     }
 
     metrics.record_confirmation_latency(started_at.elapsed());
-    build_grpc_result(bad_requests, internal_errs)
+    build_grpc_result(&bad_requests, &internal_errs)
 }
 
 fn build_grpc_result(
-    bad_requests: Vec<String>,
-    internal_errs: Vec<String>,
+    bad_requests: &[String],
+    internal_errs: &[String],
 ) -> Result<Response<Empty>, TonicStatus> {
     if bad_requests.is_empty() && internal_errs.is_empty() {
         Ok(Response::new(Empty {}))
@@ -251,7 +251,7 @@ fn build_grpc_result(
     }
 }
 
-fn map_user_send_error(error: ChannelSendError) -> TonicStatus {
+fn map_user_send_error(error: &ChannelSendError) -> TonicStatus {
     match error {
         ChannelSendError::Full => {
             warn!("Rejecting user command because the coordinator user queue is full");

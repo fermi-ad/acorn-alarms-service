@@ -11,10 +11,7 @@ use std::{
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use rust_pubsub_lib::{Message, Publisher, StringMessage};
-use tokio::{
-    sync::mpsc::{self, error::SendError},
-    time::{MissedTickBehavior, interval},
-};
+use tokio::time::{MissedTickBehavior, interval};
 use tracing::{error, warn};
 
 use crate::{
@@ -24,6 +21,7 @@ use crate::{
         key::Key,
         publish::{Publish, PublishAttempt, PublishOutcome, PublishResult},
     },
+    port::Port,
     proto::common::alarm::Status,
 };
 
@@ -41,19 +39,7 @@ type TimedPublishResult = (SymmetricalResult<PublishAttempt>, Duration);
 ///
 /// `publish_rx` receives incoming [`Publish`] requests; `publish_outcome_tx` sends completed
 /// [`PublishOutcome`] values back to the workflow handler.
-pub struct PublishEffectPort {
-    pub publish_rx: mpsc::Receiver<Publish>,
-    pub publish_outcome_tx: mpsc::Sender<PublishOutcome>,
-}
-impl PublishEffectPort {
-    async fn recv(&mut self) -> Option<Publish> {
-        self.publish_rx.recv().await
-    }
-
-    async fn send(&self, outgoing: PublishOutcome) -> Result<(), SendError<PublishOutcome>> {
-        self.publish_outcome_tx.send(outgoing).await
-    }
-}
+pub type PublishEffectPort = Port<Publish, PublishOutcome>;
 
 /// Runs the publish engine.
 ///

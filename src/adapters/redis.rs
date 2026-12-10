@@ -12,7 +12,6 @@ use std::{collections::HashMap, error::Error};
 use chrono::Utc;
 use rust_env_var_lib::env_var;
 use rust_pubsub_lib::{MapMessage, Message, RedisStreamSubscriber, Subscriber};
-use tokio::sync::mpsc;
 use tokio_stream::{Stream, StreamExt};
 use tracing::{debug, error, warn};
 
@@ -70,7 +69,7 @@ pub async fn start_redis_reader(
     let stream_key =
         env_var::get(ALARM_REDIS_STREAM_KEY).or_else(|| DEFAULT_STREAM_KEY.to_string());
 
-    let url = format!("redis://{}:{}/", host, port);
+    let url = format!("redis://{host}:{port}/");
 
     debug!(
         target = "redis_stream",
@@ -114,7 +113,7 @@ async fn run_alarm_stream<S: Stream<Item = MapMessage> + Unpin>(
         );
 
         if let Err(send_error) = automated_channel.send_automated_update(status).await {
-            log_automated_send_error(send_error);
+            log_automated_send_error(send_error.as_ref());
         }
     }
 
@@ -178,7 +177,7 @@ fn build_status_from_redis(mut redis_entries: HashMap<String, String>) -> Status
     }
 }
 
-fn log_automated_send_error(send_error: mpsc::error::SendError<Status>) {
+fn log_automated_send_error(send_error: &dyn Error) {
     error!(
         "The alarms state machine has stopped working while forwarding automated updates: {send_error}"
     );
