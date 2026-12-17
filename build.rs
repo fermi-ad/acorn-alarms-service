@@ -12,7 +12,5 @@ fn main() -> Result<(), Box<dyn Error>> {
             ".common.alarm",
             "#[derive(serde::Serialize, serde::Deserialize)]",
         );
-    generate_protos(config)?;
-
-    Ok(())
+    generate_protos(config)
 }

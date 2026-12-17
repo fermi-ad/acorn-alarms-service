@@ -510,9 +510,8 @@ A few runtime details deserve explicit attention:
 This service depends on shared Fermilab Rust libraries for environment-variable handling, protobuf generation, gRPC support, and pub/sub integration, as declared in [`Cargo.toml`](Cargo.toml). In particular:
 
 - `rust-env-var-lib` provides typed environment-variable access
-- `rust-grpc-lib` is used during build-time protobuf generation
+- `rust-grpc-lib` provides build-time protobuf generation, the gRPC server (access gate, health, tracing), generated clients, and the re-exported `tonic`/`prost` types
 - `rust-pubsub-lib` provides Kafka publishing and Redis Stream subscription
-- `tonic` provides the gRPC server runtime
 - `tokio` provides the async runtime and channel primitives
 - `tokio-util` provides the `DelayQueue` used by the snooze scheduler
 - `ringmap` is used for latest-by-key retention during automated-ingress overload
