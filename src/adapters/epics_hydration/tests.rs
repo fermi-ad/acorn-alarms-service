@@ -1,5 +1,7 @@
 //! Tests for EPICS startup hydration snapshot loading and reduction.
 
+use std::future::ready;
+
 use rust_pubsub_lib::{Message, PubSubError, Snapshot, StringMessage};
 
 use super::*;
@@ -8,7 +10,10 @@ use crate::proto::common::alarm::status::State;
 struct FakeSnapshot;
 
 impl Snapshot for FakeSnapshot {
-    async fn get<M: Message>(host: String, topic: String) -> Result<Vec<M>, PubSubError> {
+    fn get<M: Message>(
+        host: String,
+        topic: String,
+    ) -> impl Future<Output = Result<Vec<M>, PubSubError>> {
         assert_eq!(host, "test-host");
         assert_eq!(topic, "test-topic");
 
@@ -33,10 +38,10 @@ impl Snapshot for FakeSnapshot {
             StringMessage::from_value("missing-key".to_string()),
         ];
 
-        Ok(records
+        ready(Ok(records
             .into_iter()
             .map(|record| M::from(record.into_bytes()))
-            .collect())
+            .collect()))
     }
 }
 

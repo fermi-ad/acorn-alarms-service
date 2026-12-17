@@ -21,6 +21,7 @@ mod effects;
 mod engine;
 mod metrics;
 mod model;
+mod port;
 mod runtime;
 mod proto {
     include!(concat!(env!("OUT_DIR"), "/proto.rs"));
@@ -70,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let publisher = KafkaPublisher::new(kafka_host, kafka_topic);
     let queue_config = get_queue_sizes();
 
-    let ingress = runtime::start(publisher, queue_config, hydrated_statuses).await;
+    let ingress = runtime::start(publisher, &queue_config, hydrated_statuses);
     let metrics_log_interval = get_metrics_log_interval();
 
     let grpc_service = AlarmCommandsService {

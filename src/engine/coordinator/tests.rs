@@ -76,7 +76,7 @@ async fn snapshot_after_automated_update(
 
 #[tokio::test]
 async fn automated_update_appears_in_snapshot() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let snap = snapshot_after_automated_update(
         &ingress,
@@ -91,7 +91,7 @@ async fn automated_update_appears_in_snapshot() {
 
 #[tokio::test]
 async fn ok_alarm_does_not_appear_in_snapshot() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     snapshot_after_automated_update(
         &ingress,
@@ -110,7 +110,7 @@ async fn ok_alarm_does_not_appear_in_snapshot() {
 
 #[tokio::test]
 async fn duplicate_automated_update_is_suppressed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     for _ in 0..3 {
         snapshot_after_automated_update(
@@ -126,7 +126,7 @@ async fn duplicate_automated_update_is_suppressed() {
 
 #[tokio::test]
 async fn alarmed_to_alarmed_severity_escalation_is_published() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     snapshot_after_automated_update(
         &ingress,
@@ -176,7 +176,7 @@ async fn alarmed_to_alarmed_severity_escalation_is_published() {
 
 #[tokio::test]
 async fn alarmed_to_alarmed_same_severity_is_suppressed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     snapshot_after_automated_update(
         &ingress,
@@ -226,7 +226,7 @@ async fn alarmed_to_alarmed_same_severity_is_suppressed() {
 
 #[tokio::test]
 async fn multiple_distinct_alarms_all_appear_in_snapshot() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     for (device, source) in [
         ("M:BEAM", Source::Analog),
@@ -247,14 +247,14 @@ async fn multiple_distinct_alarms_all_appear_in_snapshot() {
 
 #[tokio::test]
 async fn empty_machine_snapshot_is_empty() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
     let snap = snapshot(&ingress).await;
-    assert!(snap.is_empty());
+    assert_eq!(snap, [] as [Status; 0]);
 }
 
 #[tokio::test]
 async fn acknowledge_alarmed_device_succeeds() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     snapshot_after_automated_update(
         &ingress,
@@ -269,7 +269,7 @@ async fn acknowledge_alarmed_device_succeeds() {
 
 #[tokio::test]
 async fn acknowledge_unknown_device_returns_state_not_allowed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let result = user_update(&ingress, key, UserAction::Acknowledge, "operator").await;
@@ -282,7 +282,7 @@ async fn acknowledge_unknown_device_returns_state_not_allowed() {
 
 #[tokio::test]
 async fn acknowledge_latched_device_succeeds() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     snapshot_after_automated_update(
         &ingress,
@@ -302,7 +302,7 @@ async fn acknowledge_latched_device_succeeds() {
 
 #[tokio::test]
 async fn bypass_non_bypassed_device_succeeds() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let result = user_update(&ingress, key.clone(), UserAction::Bypass(None), "operator").await;
@@ -320,7 +320,7 @@ async fn bypass_non_bypassed_device_succeeds() {
 
 #[tokio::test]
 async fn bypass_already_bypassed_same_wake_returns_state_not_allowed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     user_update(&ingress, key.clone(), UserAction::Bypass(None), "operator")
@@ -336,7 +336,7 @@ async fn bypass_already_bypassed_same_wake_returns_state_not_allowed() {
 
 #[tokio::test]
 async fn bypass_already_bypassed_different_wake_succeeds() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let old_wake = Some(Timestamp {
@@ -370,7 +370,7 @@ async fn bypass_already_bypassed_different_wake_succeeds() {
 
 #[tokio::test]
 async fn automated_epics_alarm_suppressed_while_bypassed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Epics").unwrap();
     user_update(&ingress, key, UserAction::Bypass(None), "operator")
@@ -393,7 +393,7 @@ async fn automated_epics_alarm_suppressed_while_bypassed() {
 
 #[tokio::test]
 async fn automated_non_epics_alarm_allowed_while_bypassed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     user_update(&ingress, key, UserAction::Bypass(None), "operator")
@@ -421,7 +421,7 @@ async fn automated_non_epics_alarm_allowed_while_bypassed() {
 
 #[tokio::test]
 async fn bypass_on_one_source_does_not_suppress_other_source() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let analog_key = Key::try_from("M:BEAM#Analog").unwrap();
     user_update(&ingress, analog_key, UserAction::Bypass(None), "operator")
@@ -447,7 +447,7 @@ async fn bypass_on_one_source_does_not_suppress_other_source() {
 
 #[tokio::test]
 async fn unbypass_bypassed_device_succeeds() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
 
@@ -461,7 +461,7 @@ async fn unbypass_bypassed_device_succeeds() {
 
 #[tokio::test]
 async fn unbypass_non_bypassed_device_returns_state_not_allowed() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let result = user_update(&ingress, key, UserAction::Activate, "operator").await;
@@ -473,7 +473,7 @@ async fn unbypass_non_bypassed_device_returns_state_not_allowed() {
 
 #[tokio::test]
 async fn after_unbypass_entry_absent_from_snapshot() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
 
@@ -491,7 +491,7 @@ async fn after_unbypass_entry_absent_from_snapshot() {
 
 #[tokio::test]
 async fn user_snapshot_is_not_structurally_blocked_by_queued_automated_updates() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     // Establish a confirmed state entry for M:BEAM before flooding the automated queue.
     snapshot_after_automated_update(
@@ -524,7 +524,7 @@ async fn user_snapshot_is_not_structurally_blocked_by_queued_automated_updates()
 
 #[tokio::test]
 async fn burst_of_same_key_automated_updates_converges_to_latest_snapshot_state() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     let mut first = make_status("M:BEAM", State::Alarmed, Source::Analog);
     first.severity = Severity::Low as i32;
@@ -553,7 +553,7 @@ async fn burst_of_same_key_automated_updates_converges_to_latest_snapshot_state(
 
 #[tokio::test]
 async fn user_command_is_not_structurally_blocked_by_queued_automated_updates() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     // Establish a confirmed Alarmed state for M:BEAM before flooding the automated queue.
     snapshot_after_automated_update(
@@ -584,7 +584,7 @@ async fn user_command_is_not_structurally_blocked_by_queued_automated_updates() 
 
 #[tokio::test]
 async fn stale_automated_failure_does_not_block_later_user_command() {
-    let ingress = get_throwing_runtime().await;
+    let ingress = get_throwing_runtime();
 
     automated_update(
         &ingress,
@@ -613,7 +613,7 @@ async fn seeded_confirmed_state_appears_in_snapshot() {
         make_status("M:BEAM", State::Bypassed, Source::Epics),
     );
 
-    let ingress = runtime::start(TestPub::init(), DEFAULT_TEST_QUEUE_CONFIG, hydrated).await;
+    let ingress = runtime::start(TestPub::init(), &DEFAULT_TEST_QUEUE_CONFIG, hydrated);
 
     let snap = snapshot(&ingress).await;
     assert_eq!(snap.len(), 1, "seeded state must appear in snapshot");
@@ -630,7 +630,7 @@ async fn first_live_update_supersedes_hydrated_state_for_same_key() {
         make_status("M:BEAM", State::Bypassed, Source::Epics),
     );
 
-    let ingress = runtime::start(TestPub::init(), DEFAULT_TEST_QUEUE_CONFIG, hydrated).await;
+    let ingress = runtime::start(TestPub::init(), &DEFAULT_TEST_QUEUE_CONFIG, hydrated);
 
     let result = user_update(
         &ingress,
@@ -654,7 +654,7 @@ async fn first_live_update_supersedes_hydrated_state_for_same_key() {
 
 #[tokio::test]
 async fn publish_failure_delivers_internal_error() {
-    let ingress = get_throwing_runtime().await;
+    let ingress = get_throwing_runtime();
 
     let key = Key::try_from("M:BEAM#Analog").unwrap();
     let (sender, receiver) = oneshot::channel();

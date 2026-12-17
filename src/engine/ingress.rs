@@ -1,6 +1,6 @@
 //! Ingress handles for automated and user-driven coordinator traffic.
 
-use std::{sync::Arc, time::Instant};
+use std::{error::Error, sync::Arc, time::Instant};
 
 use ringmap::RingMap;
 use tokio::sync::{
@@ -86,9 +86,7 @@ impl AutomatedIngressHandle {
     ///
     /// Overload policy: bounded-and-await after coalescing. Callers should await this send so Redis
     /// ingestion slows down instead of buffering unbounded work in memory.
-    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
-    #[allow(clippy::result_large_err)]
-    pub async fn send_automated_update(&self, status: Status) -> Result<(), SendError<Status>> {
+    pub async fn send_automated_update(&self, status: Status) -> Result<(), Box<dyn Error>> {
         let key = Key::from(&status);
 
         let mut overload_state = self.overload_state.lock().await;
@@ -103,7 +101,7 @@ impl AutomatedIngressHandle {
         let message = DomainInput::AutomatedUpdate(status.clone());
         match self.coordinator_tx.try_send(message) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Closed(_)) => Err(SendError(status)),
+            Err(TrySendError::Closed(_)) => Err(Box::new(SendError(status))),
             Err(TrySendError::Full(_)) => {
                 self.metrics.record_automated_queue_full();
                 let mut overload_state = self.overload_state.lock().await;

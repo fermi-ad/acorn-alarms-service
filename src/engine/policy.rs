@@ -85,12 +85,9 @@ fn is_bypassed(prev: Option<&Status>) -> bool {
 fn transition_allowed(prev: State, next: State) -> bool {
     matches!(
         (prev, next),
-        (State::Ok, State::Alarmed)
-            | (State::Alarmed, State::Latched)
-            | (State::Alarmed, State::Ok)
+        (State::Ok | State::Acknowledged, State::Alarmed)
+            | (State::Alarmed, State::Latched | State::Ok)
             | (State::Acknowledged, State::Ok)
-            | (State::Acknowledged, State::Alarmed)
-            | (State::Bypassed, _)
-            | (State::Unknown, _)
+            | (State::Bypassed | State::Unknown, _)
     )
 }

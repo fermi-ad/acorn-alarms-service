@@ -3,10 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use tokio::sync::{
-    mpsc::{self, error::SendError},
-    oneshot,
-};
+use tokio::sync::{mpsc, oneshot};
 use tracing::error;
 
 use crate::{
@@ -20,6 +17,7 @@ use crate::{
         key::Key,
         user_action::UserAction,
     },
+    port::Port,
     proto::{
         common::alarm::{Status, status::State},
         google::protobuf::Timestamp,
@@ -38,21 +36,7 @@ const WORKFLOW_HANDLER_STOPPED: &str = "Workflow handler stopped running!";
 ///
 /// `job_tx` sends new [`Job`] values to the workflow handler; `job_outcome_rx` receives
 /// [`JobOutcome`] values back after each job completes its effect pipeline.
-pub struct JobPort {
-    pub job_tx: mpsc::Sender<Job>,
-    pub job_outcome_rx: mpsc::Receiver<JobOutcome>,
-}
-impl JobPort {
-    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
-    #[allow(clippy::result_large_err)]
-    async fn send(&self, job: Job) -> Result<(), SendError<Job>> {
-        self.job_tx.send(job).await
-    }
-
-    async fn recv(&mut self) -> Option<JobOutcome> {
-        self.job_outcome_rx.recv().await
-    }
-}
+pub type JobPort = Port<JobOutcome, Job>;
 
 /// Owns alarm-state decisions and reconciles job outcomes back into domain state.
 ///
@@ -147,7 +131,10 @@ impl AlarmStateCoordinator {
 
     async fn handle_message(&mut self, message: DomainInput) -> Result<(), &'static str> {
         match message {
-            DomainInput::SnapshotRequest(sender) => self.handle_snapshot(sender),
+            DomainInput::SnapshotRequest(sender) => {
+                self.handle_snapshot(sender);
+                Ok(())
+            }
             DomainInput::AutomatedUpdate(status) => self.handle_automated_update(status).await,
             DomainInput::UserUpdate {
                 key,
@@ -162,7 +149,7 @@ impl AlarmStateCoordinator {
     }
 
     /// Returns the current confirmed snapshot to a waiting requester.
-    fn handle_snapshot(&self, sender: oneshot::Sender<AlarmsSnapshot>) -> Result<(), &'static str> {
+    fn handle_snapshot(&self, sender: oneshot::Sender<AlarmsSnapshot>) {
         let snapshot = self
             .confirmed_state
             .values()
@@ -176,9 +163,8 @@ impl AlarmStateCoordinator {
             .cloned()
             .collect();
         if sender.send(snapshot).is_err() {
-            error!("Failed sending alarms snapshot over the oneshot channel.")
+            error!("Failed sending alarms snapshot over the oneshot channel.");
         }
-        Ok(())
     }
 
     /// Applies an automated status update.
@@ -216,9 +202,7 @@ impl AlarmStateCoordinator {
         confirmation: Confirmation,
     ) -> Result<(), &'static str> {
         let latest_status = self.get_latest_status(&key);
-        let latest_state = latest_status
-            .map(|status| status.state())
-            .unwrap_or(State::Unknown);
+        let latest_state = latest_status.map_or(State::Unknown, Status::state);
         let latest_wake = latest_status.and_then(|status| status.wake);
 
         if user_action_allowed(latest_state, latest_wake, &action) {
@@ -230,7 +214,7 @@ impl AlarmStateCoordinator {
                 .speculative_state
                 .insert(key.clone(), (updated_status.clone(), id));
             if in_flight.is_none() {
-                self.send_next_for(&key).await?
+                self.send_next_for(&key).await?;
             }
         } else {
             let _ = confirmation.send(Err(UpdateError::StateNotAllowed(StateTransition {

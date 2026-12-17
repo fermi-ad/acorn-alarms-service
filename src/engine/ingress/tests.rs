@@ -58,7 +58,7 @@ async fn automated_ingress_coalesces_latest_status_for_same_key_when_queue_is_fu
 
 #[tokio::test]
 async fn user_queue_rejects_when_full() {
-    let ingress = get_runtime().await;
+    let ingress = get_runtime();
 
     for index in 0..10 {
         let (sender, _receiver) = oneshot::channel();

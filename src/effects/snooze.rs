@@ -15,10 +15,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use chrono::{DateTime, Utc};
-use tokio::{
-    sync::mpsc::{self, error::SendError},
-    time::Instant,
-};
+use tokio::{sync::mpsc::error::SendError, time::Instant};
 use tokio_stream::StreamExt;
 use tokio_util::time::{DelayQueue, delay_queue::Key as DelayTaskKey};
 
@@ -28,6 +25,7 @@ use crate::{
         key::Key as AlarmKey,
         snooze::{Snooze, SnoozeInput, SnoozeOutcome},
     },
+    port::Port,
     proto::google::protobuf::Timestamp,
 };
 
@@ -35,19 +33,7 @@ use crate::{
 mod tests;
 
 /// Channel pair used by the workflow handler to communicate with the snooze scheduler.
-pub struct SnoozeEffectPort {
-    pub snooze_rx: mpsc::Receiver<SnoozeInput>,
-    pub snooze_outcome_tx: mpsc::Sender<SnoozeOutcome>,
-}
-impl SnoozeEffectPort {
-    async fn recv(&mut self) -> Option<SnoozeInput> {
-        self.snooze_rx.recv().await
-    }
-
-    async fn send(&self, outgoing: SnoozeOutcome) -> Result<(), SendError<SnoozeOutcome>> {
-        self.snooze_outcome_tx.send(outgoing).await
-    }
-}
+pub type SnoozeEffectPort = Port<SnoozeInput, SnoozeOutcome>;
 
 /// Run the snooze scheduler event loop.
 ///
@@ -94,8 +80,8 @@ async fn handle_snooze_input(
 ) -> Result<(), SendError<SnoozeOutcome>> {
     let snooze = Snooze::from(snooze_input);
     let outcome = match snooze {
-        Snooze::Set { key, wake } => match timestamp_secs_to_instant(wake) {
-            Some(instant) => {
+        Snooze::Set { key, wake } => {
+            if let Some(instant) = timestamp_secs_to_instant(wake) {
                 if let Some(queue_key) = registry.get(&key) {
                     // Replacing an existing timer: the in-flight count stays the same
                     // (one timer out, one timer in), so we do not adjust the gauge here.
@@ -107,12 +93,11 @@ async fn handle_snooze_input(
                     metrics.record_snooze_set();
                 }
                 SnoozeOutcome::Accepted { key }
-            }
-            None => {
+            } else {
                 metrics.record_snooze_invalid_wake();
                 SnoozeOutcome::InvalidWake { key }
             }
-        },
+        }
         Snooze::Cancel { key } => {
             if let Some(queue_key) = registry.remove(&key) {
                 delay_queue.remove(&queue_key);
@@ -127,7 +112,7 @@ async fn handle_snooze_input(
 /// Maximum delay that `tokio`'s `DelayQueue` can safely handle.
 ///
 /// `tokio::time` internally uses a wheel with a finite horizon. Capping at 1 year
-/// (31_536_000 seconds) keeps the deadline well within the safe range while still
+/// (`31_536_000` seconds) keeps the deadline well within the safe range while still
 /// supporting any practically meaningful snooze wake time.
 const MAX_DELAY: Duration = Duration::from_hours(365 * 24);
 

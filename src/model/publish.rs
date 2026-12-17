@@ -27,16 +27,14 @@ impl Publish {
     /// Returns a shared reference to the underlying publish details.
     pub fn details_ref(&self) -> &PublishDetails {
         match self {
-            Publish::Automated(details) => details,
-            Publish::User(details) => details,
+            Publish::Automated(details) | Publish::User(details) => details,
         }
     }
 
     /// Consumes the request and returns its underlying publish details.
     pub fn into_details(self) -> PublishDetails {
         match self {
-            Publish::Automated(details) => details,
-            Publish::User(details) => details,
+            Publish::Automated(details) | Publish::User(details) => details,
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use futures::future::ready;
 use rust_pubsub_lib::{ByteMessage, Message, PubSubError, Publisher};
 
 use crate::{
@@ -61,31 +62,31 @@ impl Publisher for TestPub {
         }
     }
 
-    async fn publish<M: Message>(&self, message: M) -> Result<(), PubSubError> {
+    fn publish<M: Message>(&self, message: M) -> impl Future<Output = Result<(), PubSubError>> {
         let mut latest_val = self.latest.lock().expect("latest lock poisoned");
         let _ = latest_val.insert(message.into_bytes());
-        (!self.throw_err)
-            .then_some(())
-            .ok_or_else(PubSubError::default)
+        ready(
+            (!self.throw_err)
+                .then_some(())
+                .ok_or_else(PubSubError::default),
+        )
     }
 }
 
-pub async fn get_runtime() -> AlarmStateIngress {
+pub fn get_runtime() -> AlarmStateIngress {
     runtime::start(
         TestPub::init(),
-        DEFAULT_TEST_QUEUE_CONFIG,
+        &DEFAULT_TEST_QUEUE_CONFIG,
         HydratedStatuses::new(),
     )
-    .await
 }
 
-pub async fn get_throwing_runtime() -> AlarmStateIngress {
+pub fn get_throwing_runtime() -> AlarmStateIngress {
     runtime::start(
         TestPub::init_throwing(),
-        DEFAULT_TEST_QUEUE_CONFIG,
+        &DEFAULT_TEST_QUEUE_CONFIG,
         HydratedStatuses::new(),
     )
-    .await
 }
 
 /// Builds a minimal [`Status`] for use in tests.

@@ -4,18 +4,14 @@ use rust_pubsub_lib::Publisher;
 use tokio::sync::mpsc;
 
 use crate::{
-    effects::{
-        publish::{PublishEffectPort, run_publish_engine},
-        snooze::{SnoozeEffectPort, run_snooze_scheduler},
-    },
+    effects::{publish::run_publish_engine, snooze::run_snooze_scheduler},
     engine::{
-        coordinator::{AlarmStateCoordinator, JobPort},
+        coordinator::AlarmStateCoordinator,
         ingress::{AutomatedIngressHandle, UserIngressHandle},
-        workflow::{
-            CoordinatorWorkflowPort, PublishWorkflowPort, SnoozeWorkflowPort, WorkflowHandler,
-        },
+        workflow::WorkflowHandler,
     },
     metrics::Metrics,
+    port::new_channel_pair,
     runtime::hydration::HydratedStatuses,
 };
 
@@ -52,67 +48,36 @@ pub struct QueueCapacityConfig {
 ///
 /// Returns [`AlarmStateIngress`] handles so adapters can submit domain inputs without holding
 /// references to the internal channel ends.
-pub async fn start<P: Publisher + Send + Sync + 'static>(
+pub fn start<P: Publisher + Send + Sync + 'static>(
     publisher: P,
-    queue_config: QueueCapacityConfig,
+    queue_config: &QueueCapacityConfig,
     hydrated_statuses: HydratedStatuses,
 ) -> AlarmStateIngress {
-    let metrics = Metrics::new(&queue_config);
+    let metrics = Metrics::new(queue_config);
 
     let (automated_tx, automated_rx) = mpsc::channel(queue_config.automated);
     let (user_tx, user_rx) = mpsc::channel(queue_config.user);
-    let (job_tx, job_rx) = mpsc::channel(queue_config.job);
-    let (job_outcome_tx, job_outcome_rx) = mpsc::channel(queue_config.job);
-    let (publish_tx, publish_rx) = mpsc::channel(queue_config.publish);
-    let (publish_outcome_tx, publish_outcome_rx) = mpsc::channel(queue_config.publish);
-    let (snooze_tx, snooze_rx) = mpsc::channel(queue_config.snooze);
-    let (snooze_outcome_tx, snooze_outcome_rx) = mpsc::channel(queue_config.snooze);
+
+    let (job_port, workflow_job_port) = new_channel_pair(queue_config.job);
+    let (publish_port, workflow_publish_port) = new_channel_pair(queue_config.publish);
+    let (snooze_port, workflow_snooze_port) = new_channel_pair(queue_config.snooze);
 
     let automated_handle = AutomatedIngressHandle::new(automated_tx.clone(), metrics.clone());
     let user_handle = UserIngressHandle::new(user_tx.clone(), metrics.clone());
-    tokio::spawn(run_publish_engine(
-        publisher,
-        PublishEffectPort {
-            publish_rx,
-            publish_outcome_tx,
-        },
-        metrics.clone(),
-    ));
+    tokio::spawn(run_publish_engine(publisher, publish_port, metrics.clone()));
 
-    tokio::spawn(run_snooze_scheduler(
-        SnoozeEffectPort {
-            snooze_rx,
-            snooze_outcome_tx,
-        },
-        metrics.clone(),
-    ));
+    tokio::spawn(run_snooze_scheduler(snooze_port, metrics.clone()));
 
     let workflow_handler = WorkflowHandler::new(
-        CoordinatorWorkflowPort {
-            job_rx,
-            job_outcome_tx,
-        },
-        PublishWorkflowPort {
-            publish_outcome_rx,
-            publish_tx,
-        },
-        SnoozeWorkflowPort {
-            snooze_outcome_rx,
-            snooze_tx,
-        },
+        workflow_job_port,
+        workflow_publish_port,
+        workflow_snooze_port,
         metrics.clone(),
     );
     tokio::spawn(workflow_handler.start());
 
-    let coordinator = AlarmStateCoordinator::new(
-        automated_rx,
-        user_rx,
-        JobPort {
-            job_tx,
-            job_outcome_rx,
-        },
-        hydrated_statuses,
-    );
+    let coordinator =
+        AlarmStateCoordinator::new(automated_rx, user_rx, job_port, hydrated_statuses);
     tokio::spawn(coordinator.start());
 
     AlarmStateIngress {

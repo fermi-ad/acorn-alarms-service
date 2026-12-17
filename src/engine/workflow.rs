@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 
-use tokio::sync::mpsc::{self, error::SendError};
 use tracing::error;
 
 use crate::{
@@ -17,6 +16,7 @@ use crate::{
         publish::{Publish, PublishDetails, PublishOutcome, PublishResult},
         snooze::{SnoozeInput, SnoozeOutcome},
     },
+    port::Port,
     proto::common::alarm::Status,
 };
 
@@ -54,53 +54,13 @@ pub enum JobOutcome {
 }
 
 /// Channel pair connecting the coordinator and the workflow handler.
-pub struct CoordinatorWorkflowPort {
-    pub job_rx: mpsc::Receiver<Job>,
-    pub job_outcome_tx: mpsc::Sender<JobOutcome>,
-}
-impl CoordinatorWorkflowPort {
-    async fn recv(&mut self) -> Option<Job> {
-        self.job_rx.recv().await
-    }
-
-    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
-    #[allow(clippy::result_large_err)]
-    async fn send(&self, outgoing: JobOutcome) -> Result<(), SendError<JobOutcome>> {
-        self.job_outcome_tx.send(outgoing).await
-    }
-}
+pub type CoordinatorWorkflowPort = Port<Job, JobOutcome>;
 
 /// Channel pair connecting the workflow handler and the publish engine.
-pub struct PublishWorkflowPort {
-    pub publish_outcome_rx: mpsc::Receiver<PublishOutcome>,
-    pub publish_tx: mpsc::Sender<Publish>,
-}
-impl PublishWorkflowPort {
-    async fn recv(&mut self) -> Option<PublishOutcome> {
-        self.publish_outcome_rx.recv().await
-    }
-
-    // TODO: The large `Err` variant will be fixed in the `clippy_fixes` branch; remove this allow there.
-    #[allow(clippy::result_large_err)]
-    async fn send(&self, outgoing: Publish) -> Result<(), SendError<Publish>> {
-        self.publish_tx.send(outgoing).await
-    }
-}
+pub type PublishWorkflowPort = Port<PublishOutcome, Publish>;
 
 /// Channel pair connecting the workflow handler and the snooze scheduler.
-pub struct SnoozeWorkflowPort {
-    pub snooze_outcome_rx: mpsc::Receiver<SnoozeOutcome>,
-    pub snooze_tx: mpsc::Sender<SnoozeInput>,
-}
-impl SnoozeWorkflowPort {
-    async fn recv(&mut self) -> Option<SnoozeOutcome> {
-        self.snooze_outcome_rx.recv().await
-    }
-
-    async fn send(&self, outgoing: SnoozeInput) -> Result<(), SendError<SnoozeInput>> {
-        self.snooze_tx.send(outgoing).await
-    }
-}
+pub type SnoozeWorkflowPort = Port<SnoozeOutcome, SnoozeInput>;
 
 #[derive(Clone, Copy)]
 enum Effect {
@@ -210,16 +170,13 @@ impl WorkflowHandler {
                 next
             })
             .expect("All workflow jobs have a step counter");
-        match WORKFLOW_ORDER.get(next).copied() {
-            Some(effect) => {
-                if self.dispatch_effect(effect, key.clone()).await.is_err() {
-                    self.send_failed(key).await;
-                }
-            }
-            None => {
-                error!("Overran workflow steps! Key: {key}");
+        if let Some(effect) = WORKFLOW_ORDER.get(next).copied() {
+            if self.dispatch_effect(effect, key.clone()).await.is_err() {
                 self.send_failed(key).await;
             }
+        } else {
+            error!("Overran workflow steps! Key: {key}");
+            self.send_failed(key).await;
         }
     }
 

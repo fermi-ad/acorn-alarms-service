@@ -73,15 +73,13 @@ pub enum SymmetricalResult<T> {
 impl<T> SymmetricalResult<T> {
     pub fn inner_ref(&self) -> &T {
         match self {
-            Self::Err(val) => val,
-            Self::Ok(val) => val,
+            Self::Err(val) | Self::Ok(val) => val,
         }
     }
 
     pub fn into_inner(self) -> T {
         match self {
-            Self::Err(val) => val,
-            Self::Ok(val) => val,
+            Self::Err(val) | Self::Ok(val) => val,
         }
     }
 
